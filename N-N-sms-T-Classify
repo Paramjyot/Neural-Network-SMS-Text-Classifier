@@ -1,0 +1,103 @@
+import tensorflow as tf
+import pandas as pd
+import numpy as np
+import re
+from sklearn.model_selection import train_test_split
+
+# -----------------------
+# Load data
+# -----------------------
+train_data = pd.read_csv("train-data.tsv", sep="\t", names=["label", "message"])
+test_data = pd.read_csv("test-data.tsv", sep="\t", names=["label", "message"])
+
+# Convert labels
+train_data["label"] = train_data["label"].map({"ham": 0, "spam": 1})
+test_data["label"] = test_data["label"].map({"ham": 0, "spam": 1})
+
+# -----------------------
+# Clean text
+# -----------------------
+def clean_text(text):
+    text = str(text).lower()
+    text = re.sub(r"\s+", " ", text)  # keep useful structure, just normalize spaces
+    return text
+
+train_data["message"] = train_data["message"].apply(clean_text)
+test_data["message"] = test_data["message"].apply(clean_text)
+
+# -----------------------
+# Tokenization
+# -----------------------
+tokenizer = tf.keras.preprocessing.text.Tokenizer(oov_token="<OOV>")
+tokenizer.fit_on_texts(train_data["message"])
+
+train_seq = tokenizer.texts_to_sequences(train_data["message"])
+test_seq = tokenizer.texts_to_sequences(test_data["message"])
+
+# -----------------------
+# Padding
+# -----------------------
+max_length = 50
+
+train_pad = tf.keras.preprocessing.sequence.pad_sequences(
+    train_seq, maxlen=max_length, padding="post"
+)
+
+test_pad = tf.keras.preprocessing.sequence.pad_sequences(
+    test_seq, maxlen=max_length, padding="post"
+)
+
+train_labels = np.array(train_data["label"])
+test_labels = np.array(test_data["label"])
+
+# -----------------------
+# Train/Validation split (NO DATA LEAKAGE)
+# -----------------------
+X_train, X_val, y_train, y_val = train_test_split(
+    train_pad, train_labels, test_size=0.2, random_state=42
+)
+
+# -----------------------
+# Model
+# -----------------------
+vocab_size = len(tokenizer.word_index) + 1
+
+model = tf.keras.Sequential([
+    tf.keras.layers.Embedding(vocab_size, 16, input_length=max_length),
+    tf.keras.layers.GlobalAveragePooling1D(),
+    tf.keras.layers.Dense(16, activation="relu"),
+    tf.keras.layers.Dense(1, activation="sigmoid")
+])
+
+model.compile(
+    loss="binary_crossentropy",
+    optimizer="adam",
+    metrics=["accuracy"]
+)
+
+model.fit(
+    X_train, y_train,
+    validation_data=(X_val, y_val),
+    epochs=10,
+    verbose=1
+)
+
+# -----------------------
+# Final evaluation (optional but good)
+# -----------------------
+model.evaluate(test_pad, test_labels, verbose=0)
+
+# -----------------------
+# REQUIRED FUNCTION (DO NOT CHANGE NAME)
+# -----------------------
+def predict_message(message):
+    message = clean_text(message)
+    seq = tokenizer.texts_to_sequences([message])
+    pad = tf.keras.preprocessing.sequence.pad_sequences(
+        seq, maxlen=max_length, padding="post"
+    )
+
+    prob = model.predict(pad, verbose=0)[0][0]
+    label = "spam" if prob > 0.5 else "ham"
+
+    return [float(prob), label]
